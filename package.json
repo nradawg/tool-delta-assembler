@@ -1,0 +1,47 @@
+{
+  "name": "tool-delta-assembler",
+  "version": "0.1.0",
+  "description": "Rebuild complete tool calls from provider deltas whose name and arguments arrive split and interleaved, refusing to fuse two calls that reuse an index.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nradawg/tool-delta-assembler.git"
+  },
+  "scripts": {
+    "build": "tsc",
+    "prepack": "npm run build",
+    "test": "vitest run"
+  },
+  "keywords": [
+    "llm",
+    "tool-calls",
+    "streaming",
+    "deltas",
+    "function-calling",
+    "openai",
+    "anthropic"
+  ],
+  "author": "Nick Raddon",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
+  "devDependencies": {
+    "@types/node": "^26.1.2",
+    "typescript": "^5.5.0",
+    "vitest": "^2.0.0"
+  }
+}

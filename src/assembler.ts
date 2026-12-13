@@ -7,7 +7,7 @@ import {
   MalformedArgumentsError,
 } from './errors.js';
 import { ValueBoundaryScanner, beginsValue, isBlank } from './scan.js';
-import type { AssembledToolCall, ToolCallDelta } from './types.js';
+import type { AssembledToolCall, PendingToolCall, ToolCallDelta } from './types.js';
 
 interface Slot {
   slot: number;
@@ -75,6 +75,30 @@ export class ToolCallAssembler {
     if (this.ended) throw new AssemblerClosedError('end');
     this.ended = true;
     return this.slots.map(seal);
+  }
+
+  /**
+   * Every call seen so far, complete or not, without sealing anything. Nothing
+   * is parsed and nothing is completed: `arguments` is the text received up to
+   * now, and `complete` says only that it has closed as one JSON value. That is
+   * enough to show a call while it streams, or to notice that a call is ready
+   * before the response has finished, and it stays callable after `end()`.
+   *
+   * An empty buffer is never reported complete. Providers open a call with an
+   * empty argument fragment before the real text, so emptiness partway through
+   * says nothing, and only `end()` can read it as a call with no arguments.
+   */
+  snapshot(): PendingToolCall[] {
+    return this.slots.map((s) => ({
+      id: s.id,
+      name: s.name,
+      arguments: s.args,
+      complete: s.name !== '' && s.scanner.complete,
+      index: s.index,
+      slot: s.slot,
+      batch: s.batch,
+      fragments: s.fragments,
+    }));
   }
 
   /** Drop all state so the instance can assemble another response. */

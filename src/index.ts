@@ -13,7 +13,23 @@ export { ToolCallAssembler } from './assembler.js';
 export { scanFirstValue, beginsValue, isBlank, ValueBoundaryScanner } from './scan.js';
 export type { ValueScan } from './scan.js';
 
-export type { ArgumentsPayload, AssembledToolCall, ToolCallDelta } from './types.js';
+export {
+  fromOpenAIChatChunk,
+  fromOpenAIResponsesEvent,
+  createAnthropicAdapter,
+  createDeltaAdapter,
+  toolCallDeltas,
+  assembleToolCallStream,
+  assembleProviderEvents,
+} from './adapters.js';
+export type { AdapterOptions, DeltaAdapter } from './adapters.js';
+
+export type {
+  ArgumentsPayload,
+  AssembledToolCall,
+  PendingToolCall,
+  ToolCallDelta,
+} from './types.js';
 
 import { ToolCallAssembler } from './assembler.js';
 import type { AssembledToolCall, ToolCallDelta } from './types.js';

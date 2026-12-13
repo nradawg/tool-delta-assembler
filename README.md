@@ -16,7 +16,7 @@ calls[0].id;               // "call_1", or null if the provider never sent one
 Push as the stream arrives instead, when you want to fail on the delta that broke things rather than at the end:
 
 ```ts
-import { ToolCallAssembler } from 'tool-delta-assembler';
+import { ToolCallAssembler, toolCallDeltas } from 'tool-delta-assembler';
 
 const assembler = new ToolCallAssembler();
 for await (const delta of toolCallDeltas(response)) assembler.push(delta);
@@ -24,6 +24,54 @@ const calls = assembler.end();
 ```
 
 Zero runtime dependencies. Node builtins only.
+
+## Reading provider streams directly
+
+`toolCallDeltas` takes the stream a provider SDK hands back, or any iterable of already parsed events, and yields the deltas inside it. When there is nothing to do between deltas, skip the loop:
+
+```ts
+import { assembleToolCallStream, assembleProviderEvents } from 'tool-delta-assembler';
+
+const calls = await assembleToolCallStream(stream);       // a live stream
+const replayed = assembleProviderEvents(recordedEvents);  // a fixture in a test or an eval
+```
+
+Three event shapes are read, and the dialect is worked out from each event, so there is nothing to configure:
+
+| stream | a call opens on | arguments arrive on | routed by |
+| --- | --- | --- | --- |
+| Anthropic Messages, including the same events relayed by Vertex or Bedrock `InvokeModel` once decoded | `content_block_start` with a `tool_use` block | `input_json_delta` | block `index` |
+| OpenAI Chat Completions, and everything that copies it | `choices[].delta.tool_calls[]` | the same entries | `index` and `id` |
+| OpenAI Responses | `response.output_item.added` with a `function_call` item | `response.function_call_arguments.delta` | `output_index` |
+
+Events with no tool call content (text, thinking, usage, pings, stop reasons) yield nothing. No SDK is imported; events are read by shape.
+
+The adapters are not a convenience layer over a mapping you could write in one line, because the one line mapping is wrong for two of the three:
+
+- An Anthropic `content_block_start` carries `input: {}` as a placeholder. Forward that as the arguments and the call is marked as delivered whole, so the first real fragment is refused. The adapter drops the placeholder and keeps an input that already has content.
+- A Responses argument delta carries an `item_id` (`fc_...`), which is not the `call_id` (`call_...`) the call opened with. Forward it as the id and the assembler sees a second id at an occupied index, which is its strongest signal for a new call. The adapter routes by `output_index` alone and reports the `call_id`, which is the one a tool result has to echo.
+
+Two options. `{ choice: 1 }` reads a different entry of `choices` when `n > 1`; only one choice is ever read, because each numbers its tool calls from zero. `{ serverTools: true }` includes Anthropic `server_tool_use` and `mcp_tool_use` blocks, which are otherwise left out along with their argument fragments, since a loop that dispatches every assembled call should not be handed one the provider already ran.
+
+For one dialect at a time, `fromOpenAIChatChunk(chunk)`, `fromOpenAIResponsesEvent(event)` and `createAnthropicAdapter()` each turn one event into a list of deltas. The Anthropic one is a factory because it has to remember which block indexes it skipped.
+
+### Looking before the end
+
+`end()` is the only place a call is parsed and handed over. `snapshot()` reads the calls in flight without sealing anything:
+
+```ts
+for await (const delta of toolCallDeltas(stream)) {
+  assembler.push(delta);
+  for (const call of assembler.snapshot()) {
+    render(call.name, call.arguments);           // text so far, never repaired
+    if (call.complete) prepare(call.slot);       // arguments closed as one JSON value
+  }
+}
+```
+
+`complete` is deliberately narrow. It is true once a call has a name and its argument text has closed, and it is never true for an empty buffer, because Anthropic and OpenAI both open a call with an empty fragment before the real text. A call to a tool that takes no arguments is only known at `end()`. Nothing in a snapshot is parsed, so nothing in it is a partial object with half a value in it.
+
+`examples/agent-loop.mjs` runs one turn of an agent loop this way against a recorded stream, offline.
 
 ## The accumulator everyone writes first
 
@@ -103,13 +151,15 @@ Rescanning the whole buffer after every fragment would be quadratic, and argumen
 
 **Deltas must arrive in provider order.** Argument fragments are concatenated in the order they are pushed. Nothing reorders them, and nothing could: the fragments carry no sequence numbers, so an out of order stream produces text that is either invalid JSON or, far worse, valid JSON with the wrong values.
 
+**The adapters read function calls and nothing else.** Custom tool calls and MCP calls on the Responses API stream on their own event types and are not read. The parts emitted by Vercel AI SDK `fullStream` are not read either, and neither is the Bedrock Converse stream. A Chat Completions entry for a `custom` tool is forwarded as it is and refused for never receiving a function name. An event that is not recognised yields no deltas rather than an error, so a stream in an unsupported shape assembles to an empty list; check for that if a response was supposed to contain calls.
+
 **One assembler models one response.** `batch` counts index restarts within a single response. Pushing two responses into one assembler makes the second response's calls look like a restart of the first, which is detected but reported as a batch rather than as the error it is.
 
 ## Test
 
 ```bash
 npm install
-npm test   # 93 tests: index restarts, interleaving, fused buffers, malformed deltas, the scanner
+npm test   # 124 tests: index restarts, interleaving, fused buffers, malformed deltas, the scanner, provider streams
 ```
 
 The tests include the naive index keyed accumulator and the naive id keyed one, and assert that both produce the wrong answer on streams this module gets right.
